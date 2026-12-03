@@ -305,6 +305,84 @@ test("streaming, authentication and history", async () => {
   );
 });
 
+test("steering reaches the running turn before it ends", async () => {
+  const patches = [
+    {
+      id: "llm-pi-ai",
+      config: {
+        providers: {
+          "opencode-go": {
+            api: "openai-completions",
+            baseURL: "https://lazydsh-test.invalid/v1",
+
+            models: ["test-model"].map((id) => ({
+              id,
+              contextWindow: 131072,
+              maxTokens: 4096,
+            })),
+          },
+        },
+      },
+    },
+  ];
+  await nativeTest(
+    executable,
+    `
+    const route={provider:"opencode-go",model:"test-model"};
+    const id=await runtime.open(route);
+    assert.ok(id);
+    let steerIds=[];
+    const result=await runtime.run("Start",event=>{
+      if (!steerIds.length && event.method==="assistant.delta")
+        steerIds=[runtime.steer("Mid-turn note"),runtime.steer("Second note")];
+    });
+    assert.ok(steerIds.length===2 && steerIds.every(Boolean),"steering was rejected");
+    assert.equal(result.finishReason,"completed");
+    assert.equal(result.finalResponse,"Noted.");
+    assert.equal(requests.length,2);
+    assert.ok(!JSON.stringify(requests[0].messages).includes("Mid-turn note"));
+    assert.ok(JSON.stringify(requests[1].messages).includes("Mid-turn note"));
+    assert.ok(JSON.stringify(requests[1].messages).includes("Second note"));
+    const first=result.events.findIndex(event=>event.type==="assistant/message");
+    const steered=result.events.findIndex(event=>event.type==="user/message"&&event.data.id===steerIds[0]);
+    const steeredSecond=result.events.findIndex(event=>event.type==="user/message"&&event.data.id===steerIds[1]);
+    const second=result.events.findLastIndex(event=>event.type==="assistant/message");
+    assert.ok(first>=0 && first<steered && steered<steeredSecond && steeredSecond<second,"steering did not run between steps in order");
+    assert.equal(result.events.filter(event=>event.type==="turn/start").length,1);
+    assert.equal(result.events[first].data.turn,result.events[second].data.turn);
+    assert.equal((await runtime.history()).filter(event=>event.type==="user/message"&&event.data.source.kind==="user").length,3);
+    assert.equal(runtime.steer("After the turn"),undefined);
+    await runtime.close();
+  `,
+    patches,
+    `
+    process.env.OPENCODE_API_KEY="steering-test-only";
+    const requests=[];
+    globalThis.fetch=async(input,init)=>{
+      const request=new Request(input,init);
+      assert.ok(request.url.startsWith("https://lazydsh-test.invalid/"),request.url);
+      const body=JSON.parse(await request.text()); requests.push(body);
+      const steered=body.messages.some(message=>message.role==="user"&&JSON.stringify(message.content).includes("Mid-turn note"));
+      const chunks=steered?[
+        {choices:[{index:0,delta:{role:"assistant",content:"Noted."},finish_reason:null}]},
+        {choices:[{index:0,delta:{},finish_reason:"stop"}],usage:{prompt_tokens:12,completion_tokens:2,total_tokens:14}},
+      ]:[
+        {choices:[{index:0,delta:{role:"assistant",content:"Working."},finish_reason:null}]},
+        {choices:[{index:0,delta:{},finish_reason:"stop"}],usage:{prompt_tokens:10,completion_tokens:1,total_tokens:11}},
+      ];
+      const stream=new ReadableStream({async start(controller){
+        for(const chunk of chunks) {
+          controller.enqueue(new TextEncoder().encode("data: "+JSON.stringify({id:"test",object:"chat.completion.chunk",model:"test-model",...chunk})+"\\n\\n"));
+          await new Promise(resolve=>setTimeout(resolve,10));
+        }
+        controller.enqueue(new TextEncoder().encode("data: [DONE]\\n\\n")); controller.close();
+      }});
+      return new Response(stream,{headers:{"content-type":"text/event-stream"}});
+    };
+  `,
+  );
+});
+
 test("sessions, jobs and file references", async () => {
   await nativeTest(
     executable,

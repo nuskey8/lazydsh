@@ -9,7 +9,7 @@ import {
   type Session,
 } from "@deepseek-ai/dsh-session";
 import { createUserMessage } from "@deepseek-ai/dsh-llm/message";
-import type { ReasoningEffortId, TokenUsage } from "@deepseek-ai/dsh-llm";
+import type { MessageId, ReasoningEffortId, TokenUsage, UserMessage } from "@deepseek-ai/dsh-llm";
 import { credentialRef, credentialKey, type CredentialInfo } from "@deepseek-ai/dsh-credentials";
 import { AuthorizationDeclinedError } from "@deepseek-ai/dsh-authorization";
 import { UserQuestionError } from "@deepseek-ai/dsh-user-questions";
@@ -104,11 +104,25 @@ function describeCredentialRef(ref: string, info: CredentialInfo): CredentialSou
   }
 }
 
+/** Input the active prompt turn accepts between its steps. */
+type Steering = {
+  agent: Agent;
+  /** Identities of prompts already handed to the agent. */
+  ids: Set<MessageId>;
+  /** Prompts typed before the turn submitted its first prompt. */
+  buffered: UserMessage[];
+  /** Commands do not accept steering; only ordinary prompts do. */
+  enabled: boolean;
+  /** Whether the first prompt has reached the agent inbox. */
+  delivering: boolean;
+};
+
 export class Runtime {
   readonly ctx: Context;
   readonly options: RuntimeOptions;
   private handle?: AgentHandle;
   private callbacks: Callbacks = {};
+  private steering?: Steering;
   private closing?: Promise<void>;
   private activity?: AbortController;
   private connection?: {
@@ -914,6 +928,35 @@ export class Runtime {
       attachment: await this.ctx.attachments.admitEncodedFile({ data, name: basename(path) }),
     };
   }
+  /**
+   * Hand a prompt to the turn that is currently running so the model sees it
+   * at the nearest step boundary — right after the tool results it is waiting
+   * on — instead of only once the whole turn finishes. Codex calls this
+   * "steering"; the agent parks it in its next-step inbox.
+   * @param text - prompt text; may be empty when an attachment carries content.
+   * @param attachments - already admitted prompt content parts.
+   * @returns the durable message identity, or undefined when no prompt turn is
+   * waiting (a command, a disposed session, or between turns), in which case
+   * the caller should keep the prompt queued for an ordinary follow-up.
+   */
+  steer(text: string, attachments: AdmittedPromptContentPart[] = []): MessageId | undefined {
+    const steering = this.steering;
+    if (
+      !steering ||
+      !steering.enabled ||
+      steering.agent !== this.handle?.agent ||
+      (!text && attachments.length === 0)
+    )
+      return;
+    const message = createUserMessage({
+      content: [...(text ? [{ type: "text" as const, text }] : []), ...attachments],
+      source: { kind: "user" },
+    });
+    steering.ids.add(message.id);
+    if (steering.delivering) steering.agent.steer(message);
+    else steering.buffered.push(message);
+    return message.id;
+  }
   async run(
     text: string,
     onEvent?: (event: RuntimeEvent) => void,
@@ -987,7 +1030,18 @@ export class Runtime {
             return { kind: "retry" };
           }),
         ];
+    let steering: Steering | undefined;
     try {
+      if (!concurrent) {
+        steering = {
+          agent,
+          ids: new Set(),
+          buffered: [],
+          enabled: !commandInput,
+          delivering: false,
+        };
+        this.steering = steering;
+      }
       let commandText: string | undefined;
       let commandError = false;
       const leading = commandInput ? /^\s*\/([^\s]+)/.exec(text)?.[1] : undefined;
@@ -1031,6 +1085,9 @@ export class Runtime {
               ? `Login required. Run lazydsh login ${provider} in a terminal first.`
               : `Not logged in to ${provider}. Run /login ${provider}.`,
           );
+        // Skill invocations resolve as prompts too, so they accept steering
+        // from the moment this turn is about to submit its first message.
+        if (steering) steering.enabled = true;
         agent.followup(
           createUserMessage({
             // An attachment-only prompt (e.g. a pasted image) carries no text.
@@ -1038,6 +1095,12 @@ export class Runtime {
             source: { kind: "user" },
           }),
         );
+        // Prompts typed while this turn was still submitting join its inbox
+        // as steering rather than waiting for the turn to close.
+        if (steering) {
+          steering.delivering = true;
+          for (const buffered of steering.buffered.splice(0)) agent.steer(buffered);
+        }
       }
       if (!concurrent) await this.wait();
       if (failure) throw failure;
@@ -1063,6 +1126,23 @@ export class Runtime {
     } finally {
       disposers.forEach((dispose) => dispose());
       if (this.activity === activity) this.activity = undefined;
+      this.finishSteering(steering);
+    }
+  }
+  /**
+   * Retire one turn's steering window. Input the closing turn never claimed
+   * goes back to the caller (which keeps its queue row and submits it as an
+   * ordinary follow-up) instead of lingering in the agent inbox.
+   */
+  private finishSteering(steering: Steering | undefined) {
+    if (!steering) return;
+    if (this.steering === steering) this.steering = undefined;
+    for (const id of steering.ids) {
+      try {
+        steering.agent.inbox.remove(id);
+      } catch {
+        // The agent was disposed with the session; its inbox is gone too.
+      }
     }
   }
   private async wait() {
