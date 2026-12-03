@@ -168,13 +168,16 @@ export async function runUI(
   };
   const header = new StartupBanner();
   const transcript = new Transcript();
-  // Prompts typed during a running turn wait below the transcript; drainQueue sends
-  // them one at a time as each turn finishes.
+  // Prompts typed during a running turn wait below the transcript. They are
+  // steered into the live turn (claimed at its next step boundary, after the
+  // tool results it is waiting on) and leave this dock when the session
+  // records them; drainQueue submits whatever the turn never claimed.
   const queueView = new QueueView();
   const queue: {
     text: string;
     view: QueuedMessage;
     attachments: PendingFile[];
+    steerId?: string;
   }[] = [];
   const composer = new Container();
   const attachmentView = new AttachmentView();
@@ -361,7 +364,7 @@ export async function runUI(
     return count;
   }
 
-  function enqueue(text: string, attachments: PendingFile[] = pendingFiles) {
+  function enqueue(text: string, attachments: PendingFile[] = pendingFiles, steerId?: string) {
     editor.addToHistory(text);
     editor.setText("");
     // The queued message owns the attachments it was submitted with; clear the
@@ -370,9 +373,26 @@ export async function runUI(
     syncAttachments();
     // The text already carries [Image #N] / [File #N] placeholders.
     const view = new QueuedMessage(text);
-    queue.push({ text, view, attachments });
+    queue.push({ text, view, attachments, ...(steerId === undefined ? {} : { steerId }) });
     queueView.addChild(view);
     scroll.scrollToEnd();
+    update();
+  }
+
+  /** The running turn claimed a steered prompt: promote it into the transcript. */
+  function claimSteeredMessage(id: string) {
+    const index = queue.findIndex((item) => item.steerId === id);
+    if (index < 0) return;
+    const [item] = queue.splice(index, 1);
+    queueView.removeChild(item.view);
+    add(
+      "You",
+      item.text,
+      false,
+      item.attachments.flatMap(({ part }) =>
+        part.type === "text" ? [] : [summarizeAttachment(part)],
+      ),
+    );
     update();
   }
 
@@ -891,7 +911,18 @@ export async function runUI(
     if (!fromQueue && (busy || starting || startupFailed || !hasContent)) return;
     if (running && !canRunDuringTurn(text)) {
       if (shouldQueueDuringTurn(text) || (liveAttachments.length > 0 && !text.trim())) {
-        enqueue(text, liveAttachments);
+        // Codex-style steering: the running turn claims this at its next step
+        // boundary (after tool results) instead of waiting for the turn end.
+        // While Esc is stopping the turn nothing can claim it, so it stays a
+        // plain follow-up for drainQueue.
+        const steerId =
+          stopping || fromQueue
+            ? undefined
+            : runtime.steer(
+                text,
+                liveAttachments.flatMap(({ part }) => (part.type === "text" ? [] : [part])),
+              );
+        enqueue(text, liveAttachments, steerId);
         return;
       }
       add("Error", "A response is running. Press Esc or Ctrl+C to stop it.");
@@ -1318,6 +1349,7 @@ export async function runUI(
               notification.method === "session.event"
             ) {
               const event = notification.params.event;
+              if (event.type === "user/message") claimSteeredMessage(event.data.id);
               if (event.type === "assistant/attempt" && liveAnswer) {
                 transcript.removeChild(liveAnswer);
                 liveAnswer = undefined;

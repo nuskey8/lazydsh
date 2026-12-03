@@ -206,7 +206,8 @@ export class Transcript extends Container {
   }
 }
 
-// Pending prompts wait below the transcript until the running turn finishes.
+// Pending prompts wait below the transcript until the running turn claims them
+// at its next step boundary (or the turn ends before it can).
 export class QueueView extends Container {
   override render(width: number): string[] {
     const lines = renderStack(this.children, width);
