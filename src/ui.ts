@@ -55,7 +55,7 @@ import {
   QueuedMessage,
   QueueView,
   Notification,
-  SecretInput,
+  SecretPrompt,
   Transcript,
   ThinkingView,
   editorBorder,
@@ -439,25 +439,29 @@ export async function runUI(
       }
       const message = typeof params.message === "string" ? params.message : "Login";
       if (params.kind === "secret") {
-        add("Login", message);
+        // The panel carries its own title and key hints; putting the same text
+        // in the transcript would duplicate it above the composer.
+        const panel = new SecretPrompt({
+          title: message,
+          ...(typeof params.placeholder === "string" ? { placeholder: params.placeholder } : {}),
+        });
         return new Promise<string | null>((resolve) => {
-          const input = new SecretInput({ prompt: accent("┃ ") });
           let settled = false;
           const settle = (value: string | null) => {
             if (settled) return;
             settled = true;
             signal?.removeEventListener("abort", abort);
-            input.setValue("");
+            panel.clear();
             decision = undefined;
             dismissPanel();
             resolve(value);
           };
           const abort = () => settle(null);
           signal?.addEventListener("abort", abort, { once: true });
-          input.onSubmit = settle;
-          input.onEscape = () => settle(null);
+          panel.onSubmit = settle;
+          panel.onCancel = () => settle(null);
           decision = settle;
-          showPanel(input);
+          showPanel(panel);
         });
       }
       if (params.kind === "select" && Array.isArray(params.options)) {

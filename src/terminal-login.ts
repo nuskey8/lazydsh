@@ -7,7 +7,7 @@ import {
   matchesKey,
 } from "@earendil-works/pi-tui";
 import { AuthorizationDeclinedError } from "@deepseek-ai/dsh-authorization";
-import { SecretInput } from "./presentation.ts";
+import { SecretPrompt } from "./presentation.ts";
 import { accent, safeText } from "./theme.ts";
 import { openAuthUrl } from "./open-url.ts";
 import { SearchPicker } from "./picker.ts";
@@ -93,17 +93,16 @@ export async function terminalAuth(
             if (pending) throw new Error("Another login prompt is already open.");
             return new Promise<string | null>((resolve) => {
               const message = typeof params.message === "string" ? params.message : "Login";
-              const input =
-                params.kind === "secret"
-                  ? new SecretInput({ prompt: accent("┃ ") })
-                  : new Input({ prompt: accent("┃ ") });
+              const placeholder =
+                typeof params.placeholder === "string" ? params.placeholder : undefined;
+              let clear = () => {};
               let settled = false;
               const settle = (value: string | null) => {
                 if (settled) return;
                 settled = true;
                 promptSignal?.removeEventListener("abort", abort);
                 signal.removeEventListener("abort", abort);
-                input.setValue("");
+                clear();
                 pending = undefined;
                 prompt.clear();
                 tui.requestRender();
@@ -132,7 +131,19 @@ export async function terminalAuth(
                 picker.onCancel = abort;
                 prompt.addChild(picker);
                 tui.setFocus(picker);
+              } else if (params.kind === "secret") {
+                const panel = new SecretPrompt({
+                  title: message,
+                  ...(placeholder === undefined ? {} : { placeholder }),
+                });
+                clear = () => panel.clear();
+                panel.onSubmit = settle;
+                panel.onCancel = abort;
+                prompt.addChild(panel);
+                tui.setFocus(panel);
               } else {
+                const input = new Input({ prompt: accent("┃ ") });
+                clear = () => input.setValue("");
                 prompt.addChild(new Text(safeText(message), 2, 1));
                 input.onSubmit = settle;
                 input.onEscape = abort;

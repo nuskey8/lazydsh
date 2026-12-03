@@ -19,12 +19,16 @@ import {
   QueueView,
   Notification,
   SecretInput,
+  SecretPrompt,
   Transcript,
   ThinkingView,
   editorBorder,
 } from "../src/presentation.ts";
 
 const identity = (text: string) => text;
+const visibleText = (value: string) =>
+  // oxlint-disable-next-line no-control-regex -- pi-tui embeds cursor markers in rendered lines.
+  stripVTControlCharacters(value).replace(/\x1b_pi:[^\x07]*\x07/g, "");
 const theme = {
   borderColor: editorBorder,
   selectList: {
@@ -259,9 +263,10 @@ test("notifications use icons and labels; adjacent message boundaries have one b
   assert.match(lines.join("\n"), /First paragraph\n\s*\n\s*Second paragraph/);
 });
 
-test("authentication input never renders its secret", () => {
-  const input = new SecretInput();
+test("authentication input never renders its secret unless revealed", () => {
+  const input = new SecretInput({ placeholder: "Paste your API key" });
   input.focused = true;
+  assert.match(visibleText(input.render(80).join("\n")), /Paste your API key/);
   input.handleInput("private-api-key");
   for (const width of [20, 80]) {
     const output = input.render(width).join("\n");
@@ -269,6 +274,55 @@ test("authentication input never renders its secret", () => {
     assert.ok(output.includes("•"));
   }
   assert.equal(input.getValue(), "private-api-key");
+  input.toggleReveal();
+  assert.match(input.render(80).join("\n"), /private-api-key/);
+  input.toggleReveal();
+  assert.ok(!input.render(80).join("\n").includes("private-api-key"));
+});
+
+test("secret prompts show only a gray field label and placeholder", () => {
+  const panel = new SecretPrompt({ title: "Enter Anthropic API key" });
+  panel.focused = true;
+  const raw = () => panel.render(80).join("\n");
+  const plain = () => visibleText(raw());
+  let submitted: string | undefined;
+  let cancelled = false;
+  panel.onSubmit = (value) => {
+    submitted = value;
+  };
+  panel.onCancel = () => {
+    cancelled = true;
+  };
+  assert.match(plain(), /^\s{2}Enter Anthropic API key\s*$/m);
+  assert.match(plain(), /Paste your API key/);
+  const rows = plain().split("\n");
+  const labelRow = rows.findIndex((line) => line.includes("Enter Anthropic API key"));
+  const placeholderRow = rows.findIndex((line) => line.includes("aste your API key"));
+  assert.equal(placeholderRow - labelRow, 2, "the field is separated by one blank row");
+  assert.doesNotMatch(plain(), /Saved locally|Enter save|Ctrl\+R show key/);
+  const grayCode = "\x1b[38;2;160;166;172m";
+  assert.ok(raw().includes(`  ${grayCode}Enter Anthropic API key`));
+  const placeholderLine = raw()
+    .split("\n")
+    .find((line) => line.includes("aste your API key"));
+  assert.ok(placeholderLine?.includes(grayCode), "placeholder is gray");
+  panel.handleInput("\r");
+  assert.equal(submitted, undefined);
+  assert.match(plain(), /Enter a key before pressing Enter/);
+  panel.handleInput("sk-ant-secret");
+  assert.ok(!plain().includes("sk-ant-secret"));
+  assert.match(plain(), /•/);
+  panel.handleInput("\x12");
+  assert.match(plain(), /sk-ant-secret/);
+  panel.handleInput("\r");
+  assert.equal(submitted, "sk-ant-secret");
+  panel.handleInput("\x1b");
+  assert.equal(cancelled, true);
+  panel.clear();
+  assert.equal(panel.render(80).join("\n").includes("sk-ant-secret"), false);
+  for (const width of [20, 80])
+    assert.ok(panel.render(width).every((line) => visibleWidth(line) <= width));
+  assert.deepEqual(panel.render(1), ["…"]);
 });
 
 test("Thinking keeps its place as tools and later steps arrive", () => {
