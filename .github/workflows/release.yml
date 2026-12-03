@@ -1,0 +1,50 @@
+name: Release
+
+# Publishes lazydsh with npm trusted publishing. Configure this workflow file
+# name (release.yml) as the trusted publisher for the package on npmjs.com;
+# no NPM_TOKEN secret is used or needed.
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    if: github.repository == 'nuskey8/lazydsh'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - uses: voidzero-dev/setup-vp@v1.21.2
+        with:
+          version: 1.6.0
+          node-version: 24.9.0
+          package-manager: |
+            bun: false
+          run-install: false
+          cache: false
+      - name: Verify tag
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Release tags must look like vX.Y.Z."
+            exit 1
+          fi
+          version=$(node -p "require('./package.json').version")
+          if [[ "v$version" != "$GITHUB_REF_NAME" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match package.json version v$version."
+            exit 1
+          fi
+      - run: bun install --frozen-lockfile
+      # Trusted publishing requires a recent npm CLI; the OIDC token is
+      # exchanged by npm, so no registry token is written here.
+      - run: npm install --global npm@11
+      - run: npm --version
+      - name: Publish to npm
+        run: npm publish --provenance --access public
