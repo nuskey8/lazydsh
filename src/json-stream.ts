@@ -28,12 +28,6 @@ export interface JsonSink {
   write(chunk: string): unknown;
 }
 
-/** Tunables for {@link openJsonProjection}; every field defaults. */
-export interface JsonProjectionOptions {
-  /** Per-string and per-key byte cap; longer values are truncated and flagged. */
-  maxStringBytes?: number;
-}
-
 /** The live handle of one JSON projection. */
 export interface JsonProjection {
   /** Project one durable Session event; events from other Sessions are ignored. */
@@ -202,17 +196,11 @@ function addUsage(state: StepUsage, next: TokenUsage | undefined): StepUsage {
  * carries the exact Session identity, the durable turn reason, and the
  * lossless answer; it is not bounded.
  */
-export function openJsonProjection(
-  sessionId: string,
-  cwd: string,
-  sink: JsonSink,
-  options: JsonProjectionOptions = {},
-): JsonProjection {
-  const maxStringBytes = options.maxStringBytes ?? MAX_STRING_BYTES;
+export function openJsonProjection(sessionId: string, cwd: string, sink: JsonSink): JsonProjection {
   let disposed = false;
   let stepUsage: StepUsage = { usage: undefined, complete: true };
   const write = (event: Record<string, unknown>) => {
-    if (!disposed) sink.write(`${boundJsonLine(event, maxStringBytes)}\n`);
+    if (!disposed) sink.write(`${boundJsonLine(event)}\n`);
   };
   write({ type: "session", sessionId, cwd });
   return {
