@@ -19,12 +19,11 @@ function pickerLimit(tui: TuiAltScreen) {
   return Math.max(1, Math.min(10, tui.terminal.rows - 6));
 }
 
-// Open a standalone session picker before the main TUI starts.
-export async function selectSession(
-  runtime: Runtime,
+/** Open a standalone picker screen before the main TUI starts. */
+async function withPickerTui<T>(
   lifetimeSignal: AbortSignal,
-  currentDirectory: string,
-): Promise<SessionSelection | null> {
+  run: (tui: TuiAltScreen, container: Container, signal: AbortSignal) => Promise<T>,
+): Promise<T> {
   requireInteractive();
   const controller = new AbortController();
   const signal = AbortSignal.any([lifetimeSignal, controller.signal]);
@@ -40,6 +39,18 @@ export async function selectSession(
   try {
     signal.throwIfAborted();
     tui.start();
+    return await run(tui, container, signal);
+  } finally {
+    tui.stop({ preserveScreen: true });
+  }
+}
+
+export async function selectSession(
+  runtime: Runtime,
+  lifetimeSignal: AbortSignal,
+  currentDirectory: string,
+): Promise<SessionSelection | null> {
+  return withPickerTui(lifetimeSignal, async (tui, container, signal) => {
     const limit = pickerLimit(tui);
     return await new Promise<SessionSelection | null>((resolve, reject) => {
       let settled = false;
@@ -103,12 +114,10 @@ export async function selectSession(
         tui.requestRender();
       }, fail);
     });
-  } finally {
-    tui.stop({ preserveScreen: true });
-  }
+  });
 }
 
-// Ask whether an explicitly resumed session should keep its saved directory.
+/** Ask whether an explicitly resumed session should keep its saved directory. */
 export async function selectResumeDirectory(
   runtime: Runtime,
   sessionId: string,
@@ -117,21 +126,7 @@ export async function selectResumeDirectory(
 ): Promise<ResumeDirectorySelection | null> {
   const sessionDirectory = await runtime.sessionDirectory(sessionId);
   if (!sessionDirectory || (await sameDirectory(sessionDirectory, currentDirectory))) return {};
-  requireInteractive();
-  const controller = new AbortController();
-  const signal = AbortSignal.any([lifetimeSignal, controller.signal]);
-  const tui = new TuiAltScreen(new ProcessTerminal());
-  const container = new Container();
-  tui.addChild(container);
-  tui.addInputListener((data) => {
-    if (matchesKey(data, "ctrl+c")) {
-      controller.abort();
-      return { consume: true };
-    }
-  });
-  try {
-    signal.throwIfAborted();
-    tui.start();
+  return withPickerTui(lifetimeSignal, async (tui, container, signal) => {
     const picker = new SearchPicker(
       resumeDirectoryOptions(sessionDirectory, currentDirectory),
       "Resume in directory",
@@ -158,7 +153,5 @@ export async function selectResumeDirectory(
       };
       picker.onCancel = () => settle(null);
     });
-  } finally {
-    tui.stop({ preserveScreen: true });
-  }
+  });
 }

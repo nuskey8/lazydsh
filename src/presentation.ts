@@ -67,7 +67,6 @@ export class StatusPanel extends Text {
     this.updateStats(stats);
   }
   updateStats(stats: SessionStats) {
-    const gray = (text: string) => `\x1b[38;2;160;166;172m${text}\x1b[39m`;
     const content = safeText(formatStats(stats))
       .split("\n")
       .map((line) =>
@@ -254,7 +253,7 @@ function highlightReferences(text: string) {
         const from = Math.max(0, match.index - start);
         const to = Math.min(part.length, match.index + match[0].length - start);
         if (from >= to) continue;
-        result += part.slice(cursor, from) + `\x1b[38;2;77;107;254m${part.slice(from, to)}\x1b[39m`;
+        result += part.slice(cursor, from) + accent(part.slice(from, to));
         cursor = to;
       }
       return result + part.slice(cursor);

@@ -80,6 +80,18 @@ export interface DeferredPlugin {
   inject?: unknown;
 }
 
+/** Whether a row's `disabled` value keeps it out of the deferred set. */
+function deferredDisabled(entry: EntryState, allowedExpression: (id: string) => boolean) {
+  if (entry.disabled === true) return true;
+  if (
+    typeof entry.disabled === "boolean" ||
+    entry.disabled === undefined ||
+    entry.disabled === null
+  )
+    return false;
+  return !allowedExpression(entry.id);
+}
+
 function toDeferredPlugin(entry: EntryState): DeferredPlugin {
   const plugin: DeferredPlugin = { id: entry.id, name: entry.name };
   if (entry.config !== undefined) plugin.config = entry.config;
@@ -101,14 +113,7 @@ export function selectDeferredPlugins(entries: readonly EntryState[]): DeferredP
   const selected: DeferredPlugin[] = [];
   for (const entry of entries) {
     if (!DEFERRED_ENTRY_IDS.includes(entry.id)) continue;
-    if (entry.disabled === true) continue;
-    if (
-      typeof entry.disabled !== "boolean" &&
-      entry.disabled !== undefined &&
-      entry.disabled !== null &&
-      entry.id !== "plugin-manager"
-    )
-      continue;
+    if (deferredDisabled(entry, (id) => id === "plugin-manager")) continue;
     selected.push(toDeferredPlugin(entry));
   }
   return selected;
@@ -173,14 +178,7 @@ export function selectAllDeferredPlugins(
   for (const entry of entries) {
     if (entry.id === "lazydsh" || entry.group === true) continue;
     if (typeof entry.name !== "string") continue;
-    if (entry.disabled === true) continue;
-    if (
-      typeof entry.disabled !== "boolean" &&
-      entry.disabled !== undefined &&
-      entry.disabled !== null &&
-      !expressionEnabled(entry.id)
-    )
-      continue;
+    if (deferredDisabled(entry, expressionEnabled)) continue;
     const plugin = toDeferredPlugin(entry);
     if (baseDir !== undefined && (entry.name.startsWith(".") || isAbsolute(entry.name)))
       plugin.name = pathToFileURL(resolve(baseDir, entry.name)).href;

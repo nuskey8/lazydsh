@@ -1,7 +1,6 @@
 import { Markdown, type Component, type MarkdownTheme } from "@earendil-works/pi-tui";
 import { stripVTControlCharacters } from "node:util";
 import { safeText } from "./theme.ts";
-import { IncrementalHighlighter } from "./stream-highlight.ts";
 
 type Fence = { char: "`" | "~"; length: number };
 
@@ -78,14 +77,61 @@ export class StreamScanner {
   }
 }
 
+type HighlightFn = NonNullable<MarkdownTheme["highlightCode"]>;
+
+/** Longest fence re-highlighted on every delta; longer ones are throttled. */
+const REFRESH_LINES = 48;
+/** Upper bound on the interval between refreshes of a long fence. */
+const MAX_REFRESH_MS = 200;
+
+/**
+ * Highlights a growing code fence with the one-shot highlighter. highlight.js
+ * has no incremental mode, so long fences are refreshed at most every
+ * `MAX_REFRESH_MS`; lines appended between refreshes stay unstyled until the
+ * next refresh, which keeps the answer streaming.
+ */
+class IncrementalHighlighter {
+  private readonly base: HighlightFn;
+  private code = "";
+  private language?: string;
+  private output: string[] = [];
+  private nextAt = 0;
+  constructor(base: HighlightFn) {
+    this.base = base;
+  }
+  reset() {
+    this.code = "";
+    this.language = undefined;
+    this.output = [];
+    this.nextAt = 0;
+  }
+  highlight(code: string, language?: string): string[] {
+    if (code === this.code && language === this.language) return this.output;
+    const grew = language === this.language && this.code !== "" && code.startsWith(this.code);
+    const now = Date.now();
+    const previous = this.output;
+    this.code = code;
+    this.language = language;
+    const lines = code.split("\n");
+    if (grew && previous.length && lines.length > REFRESH_LINES && now < this.nextAt)
+      this.output = previous.slice(0, -1).concat(lines.slice(previous.length - 1));
+    else {
+      const started = Date.now();
+      this.output = this.base(code, language);
+      this.nextAt = Date.now() + Math.min(MAX_REFRESH_MS, Math.max(16, (Date.now() - started) * 4));
+    }
+    return this.output;
+  }
+}
+
 /**
  * Markdown view for an assistant answer that is still streaming in.
  *
  * The answer is split into completed blocks (parsed once and cached) and a
  * small live tail. A code fence that is still open lives in that tail, so its
- * highlighting is incremental: `IncrementalHighlighter` carries the lexer state
- * across lines and only re-tokenizes the unstable part, instead of re-running
- * the whole snippet on every frame.
+ * highlighting is refreshed there: short fences are cheap enough to re-run on
+ * every delta, while long ones are refreshed at most a few times per second and
+ * the lines written between refreshes stay unstyled.
  */
 export class StreamingMarkdown implements Component {
   private readonly theme: MarkdownTheme;

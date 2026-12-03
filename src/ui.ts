@@ -429,6 +429,33 @@ export async function runUI(
     });
   }
 
+  /**
+   * Share the abort/settle bookkeeping of one auth prompt. `show` mounts the
+   * panel and wires its submit/cancel callbacks; `cleanup` runs exactly once
+   * after either gesture, or when the caller's signal aborts.
+   */
+  function authPrompt(
+    signal: AbortSignal | undefined,
+    cleanup: () => void,
+    show: (settle: (value: string | null) => void, abort: () => void) => void,
+  ): Promise<string | null> {
+    return new Promise((resolve) => {
+      let settled = false;
+      const settle = (value: string | null) => {
+        if (settled) return;
+        settled = true;
+        signal?.removeEventListener("abort", abort);
+        decision = undefined;
+        cleanup();
+        resolve(value);
+      };
+      const abort = () => settle(null);
+      signal?.addEventListener("abort", abort, { once: true });
+      decision = settle;
+      show(settle, abort);
+    });
+  }
+
   const callbacks: Callbacks = {
     onAuth: async (method, params, signal) => {
       if (signal?.aborted) return null;
@@ -445,57 +472,45 @@ export async function runUI(
           title: message,
           ...(typeof params.placeholder === "string" ? { placeholder: params.placeholder } : {}),
         });
-        return new Promise<string | null>((resolve) => {
-          let settled = false;
-          const settle = (value: string | null) => {
-            if (settled) return;
-            settled = true;
-            signal?.removeEventListener("abort", abort);
+        return authPrompt(
+          signal,
+          () => {
             panel.clear();
-            decision = undefined;
             dismissPanel();
-            resolve(value);
-          };
-          const abort = () => settle(null);
-          signal?.addEventListener("abort", abort, { once: true });
-          panel.onSubmit = settle;
-          panel.onCancel = () => settle(null);
-          decision = settle;
-          showPanel(panel);
-        });
+          },
+          (settle) => {
+            panel.onSubmit = settle;
+            panel.onCancel = () => settle(null);
+            showPanel(panel);
+          },
+        );
       }
       if (params.kind === "select" && Array.isArray(params.options)) {
         if (decision) throw new Error("Another question is already awaiting an answer.");
         const items = params.options as { id: string; label: string; description?: string }[];
         if (!items.length) return null;
-        return new Promise<string | null>((resolve) => {
-          let settled = false;
-          const settle = (value: string | null) => {
-            if (settled) return;
-            settled = true;
-            signal?.removeEventListener("abort", abort);
-            decision = undefined;
+        return authPrompt(
+          signal,
+          () => {
             dismissPanel();
             update();
-            resolve(value);
-          };
-          const abort = () => settle(null);
-          const picker = select(
-            items.map((item) => ({
-              value: item.id,
-              label: item.label,
-              description: item.description,
-            })),
-            message,
-            settle,
-            undefined,
-            false,
-          );
-          picker.onCancel = abort;
-          decision = abort;
-          signal?.addEventListener("abort", abort, { once: true });
-          update();
-        });
+          },
+          (settle, abort) => {
+            const picker = select(
+              items.map((item) => ({
+                value: item.id,
+                label: item.label,
+                description: item.description,
+              })),
+              message,
+              settle,
+              undefined,
+              false,
+            );
+            picker.onCancel = abort;
+            update();
+          },
+        );
       }
       return ask(message, signal);
     },

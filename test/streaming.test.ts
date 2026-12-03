@@ -118,6 +118,20 @@ test("finishing keeps highlighting for a code block at the end", () => {
   assert.ok(highlighted > streamed);
 });
 
+test("a long open fence keeps every line while highlighting is throttled", () => {
+  const live = new StreamingMarkdown({ ...theme, highlightCode });
+  live.append(0, "```ts\n");
+  for (let index = 0; index < 200; index += 1) {
+    live.append(0, `const value${index} = ${index};\n`);
+    live.render(120);
+  }
+  const output = live
+    .render(120)
+    .map((line) => stripVTControlCharacters(line))
+    .join("\n");
+  for (const index of [0, 99, 199]) assert.match(output, new RegExp(`value${index} = ${index}`));
+});
+
 test("content blocks stay in index order and repeated renders are cached", () => {
   const live = new StreamingMarkdown(theme);
   live.append(1, "second");
