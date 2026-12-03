@@ -3,7 +3,7 @@ import type { TuiMouseDispatchResult } from "@earendil-works/pi-tui/dist/tui.js"
 import { stripVTControlCharacters } from "node:util";
 import { formatDuration } from "./format.ts";
 import { attachmentLine, type AttachmentSummary } from "./attachments.ts";
-import { accent, dim, gray, safeText, formatNotification } from "./theme.ts";
+import { accent, dim, gray, danger, safeText, formatNotification } from "./theme.ts";
 import { formatStats, type SessionStats } from "./stats.ts";
 import { detailText } from "./detail.ts";
 import {
@@ -14,6 +14,7 @@ import {
   Loader,
   truncateToWidth,
   visibleWidth,
+  matchesKey,
   type Component,
   type TUI,
   type TuiMouseEvent,
@@ -478,11 +479,110 @@ export class PromptEditor extends Editor {
   }
 }
 
+type SecretInputOptions = {
+  prompt?: string;
+  placeholder?: string;
+  placeholderStyle?: (text: string) => string;
+};
+
+/**
+ * Single-line input that renders its value as bullets. The real value stays in
+ * the underlying `Input` so submitting and editing keep working; the reveal
+ * toggle is only for checking a key that was pasted.
+ */
 export class SecretInput extends Input {
+  private readonly maskPrompt: string;
+  private readonly maskPlaceholder?: string;
+  private readonly maskStyle?: (text: string) => string;
+  private revealed = false;
+  constructor(options: SecretInputOptions = {}) {
+    super(options);
+    this.maskPrompt = options.prompt ?? "";
+    this.maskPlaceholder = options.placeholder;
+    this.maskStyle = options.placeholderStyle;
+  }
+  toggleReveal() {
+    this.revealed = !this.revealed;
+    this.invalidate();
+  }
   override render(width: number): string[] {
-    const masked = new Input({ prompt: accent("┃ ") });
+    if (this.revealed) return super.render(width);
+    const masked = new Input({
+      prompt: this.maskPrompt,
+      placeholder: this.maskPlaceholder,
+      placeholderStyle: this.maskStyle,
+    });
     masked.setValue("•".repeat(this.getValue().length));
     masked.focused = this.focused;
     return masked.render(width);
+  }
+}
+
+type SecretPromptOptions = { title: string; placeholder?: string };
+
+/**
+ * Focused card for collecting an API key or other secret. The composer is
+ * replaced by this panel, so the title has to name the field on its own.
+ */
+export class SecretPrompt implements Component {
+  readonly capturesViewportInput = true;
+  onSubmit?: (value: string) => void;
+  onCancel?: () => void;
+  private readonly title: string;
+  private readonly input: SecretInput;
+  private error?: string;
+  private active = false;
+  constructor(options: SecretPromptOptions) {
+    this.title = safeText(options.title).trim() || "API key";
+    this.input = new SecretInput({
+      prompt: accent("┃ "),
+      placeholder: safeText(options.placeholder ?? "").trim() || "Paste your API key",
+      placeholderStyle: gray,
+    });
+    this.input.onSubmit = (value) => {
+      if (!value.trim()) {
+        this.error = "Enter a key before pressing Enter, or press Esc to cancel.";
+        return;
+      }
+      this.error = undefined;
+      this.onSubmit?.(value);
+    };
+    this.input.onEscape = () => this.onCancel?.();
+  }
+  get focused() {
+    return this.active;
+  }
+  set focused(value: boolean) {
+    this.active = value;
+    this.input.focused = value;
+  }
+  /** Drop the secret as soon as the prompt closes. */
+  clear() {
+    this.input.setValue("");
+    this.error = undefined;
+  }
+  invalidate() {
+    this.input.invalidate();
+  }
+  handleInput(data: string) {
+    if (matchesKey(data, "ctrl+r")) {
+      this.input.toggleReveal();
+      this.error = undefined;
+      return;
+    }
+    // Editing the key clears the previous "key required" complaint.
+    this.error = undefined;
+    this.input.handleInput(data);
+  }
+  render(width: number): string[] {
+    // Keep the composer from collapsing into one glyph per row on tiny ones.
+    if (width < 8) return ["…"];
+    const text = (value: string) => new Text(value, 2, 0).render(width);
+    return [
+      ...text(gray(this.title)),
+      "",
+      ...this.input.render(width),
+      ...(this.error ? text(danger(this.error)) : []),
+    ];
   }
 }
