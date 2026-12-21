@@ -1,6 +1,6 @@
 import { test } from "vite-plus/test";
 import assert from "node:assert/strict";
-import { formatBytes, formatDuration } from "../src/format.ts";
+import { formatBytes, formatDuration, formatTokens } from "../src/format.ts";
 
 test("durations use days, hours, minutes and seconds across boundaries", () => {
   for (const [seconds, expected] of [
@@ -29,4 +29,9 @@ test("byte sizes use compact binary units", () => {
     [Number.NaN, "?"],
   ] as const)
     assert.equal(formatBytes(bytes), expected);
+});
+
+test("token counts use compact English notation", () => {
+  assert.equal(formatTokens(1250), "1.3K");
+  assert.equal(formatTokens(1500000), "1.5M");
 });

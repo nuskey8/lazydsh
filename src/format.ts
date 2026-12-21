@@ -14,12 +14,13 @@ export function formatDuration(seconds: number): string {
   return parts.join(" ");
 }
 
-const tokenFormat = new Intl.NumberFormat("en-US", {
-  notation: "compact",
-  maximumFractionDigits: 1,
-});
+let tokenFormat: Intl.NumberFormat | undefined;
 
 export function formatTokens(tokens: number): string {
+  tokenFormat ??= new Intl.NumberFormat("en-US", {
+    notation: "compact",
+    maximumFractionDigits: 1,
+  });
   return tokenFormat.format(tokens);
 }
 
