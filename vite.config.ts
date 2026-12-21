@@ -4,6 +4,7 @@ export default defineConfig({
   pack: {
     entry: ["src/cli.ts", "src/plugin.ts", "src/dsh-boot.ts"],
     platform: "node",
+    deps: { alwaysBundle: ["@earendil-works/pi-tui"] },
     format: "esm",
     target: "node24",
     clean: true,
