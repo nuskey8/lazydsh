@@ -1,4 +1,4 @@
-import { Context, type Plugin } from "@deepseek-ai/cordis";
+import { Context, Inject, type Plugin } from "@deepseek-ai/cordis";
 import { interpolate } from "@deepseek-ai/cordis-plugin-loader";
 import { isAbsolute, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -226,12 +226,16 @@ export function applyDeferredPatches(
 /** Merge a row-level inject list with the plugin's own static dependencies. */
 function withRowInject(module: Plugin, inject: unknown): Plugin {
   if (!Array.isArray(inject)) return module;
-  const base = (module as { inject?: unknown }).inject;
-  const merged = Array.isArray(base) ? [...base] : [];
-  for (const name of inject)
-    if (typeof name === "string" && !merged.includes(name)) merged.push(name);
-  if (merged.length === 0) return module;
-  return { ...(module as object), inject: merged } as Plugin;
+  const merged = Inject.resolve(module.inject);
+  for (const name of inject) if (typeof name === "string" && !(name in merged)) merged[name] = null;
+  if (typeof module !== "function") return { ...module, inject: merged };
+  // Cordis uses the original callback to identify and construct class plugins.
+  return {
+    name: module.name,
+    Config: module.Config,
+    apply: module,
+    inject: merged,
+  } as Plugin;
 }
 
 /** Services the interactive Runtime needs before it can open a session. */
