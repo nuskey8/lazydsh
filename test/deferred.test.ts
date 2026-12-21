@@ -184,3 +184,22 @@ test("deferred plugins activate on the root context", async () => {
   await activateDeferredPlugins(ctx, [{ id: "probe", name: probe }]);
   assert.equal((globalThis as { __lazydshProbe?: boolean }).__lazydshProbe, true);
 });
+
+test("schedule keeps its constructor and service dependencies when a row adds inject", async () => {
+  const ctx = new Context();
+  const { default: Schedule } = await import("@deepseek-ai/dsh-schedule");
+  try {
+    await activateDeferredPlugins(ctx, [
+      { id: "schedule", name: "@deepseek-ai/dsh-schedule", inject: ["lazydshApp"] },
+    ]);
+    const runtime = ctx.registry.get(Schedule);
+    assert.ok(runtime);
+    assert.equal(runtime.Config, Schedule.Config);
+    assert.deepEqual(
+      Object.keys([...runtime.fibers][0].inject).sort(),
+      [...Schedule.inject, "lazydshApp"].sort(),
+    );
+  } finally {
+    await ctx.fiber.dispose();
+  }
+});
