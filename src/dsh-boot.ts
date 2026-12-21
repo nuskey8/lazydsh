@@ -12,7 +12,6 @@ import {
   createRuntimeResolution,
   initProfile,
   installFailLoud,
-  loadOverlayPatches,
   loadProfile,
   readProfilePatches,
   reportSkippedBundles,
@@ -118,7 +117,9 @@ async function composeProfile(name: string, patchFiles: readonly string[]) {
   writeFileSync(join(profile.dir, PROFILE_ROOT_FILENAME), "[]\n");
   return {
     profile,
-    overlays: patchFiles.flatMap((file) => loadOverlayPatches(NAME, resolve(file))),
+    // The launcher passes paths; `readProfilePatches` reads and validates each
+    // overlay itself, in argv order, above the profile and home patches.
+    overlayPaths: patchFiles.map((file) => resolve(file)),
   };
 }
 
@@ -177,7 +178,7 @@ export async function runProfile(options: RunProfileOptions) {
       startedBundles: composed.profile.layers.map((layer) => layer.packageName),
       cwd: process.cwd(),
       home: resolveDshHome(),
-      overlays: composed.overlays,
+      overlayPaths: composed.overlayPaths,
       telemetryDisabledEnv: process.env.DSH_TELEMETRY_DISABLED,
     };
     const patches = withTelemetryExporterDisabled(
