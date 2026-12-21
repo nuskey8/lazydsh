@@ -1,6 +1,8 @@
 import { test } from "vite-plus/test";
 import assert from "node:assert/strict";
+import { Context } from "@deepseek-ai/cordis";
 import {
+  activateDeferredPlugins,
   applyDeferredPatches,
   canDeferEveryRow,
   selectAllDeferredPlugins,
@@ -94,4 +96,13 @@ test("full deferral falls back when the composition uses Loader-only features", 
     canDeferEveryRow([{ id: "mystery", name: "mystery", disabled: { js: "something" } }]),
     false,
   );
+});
+
+test("deferred plugins activate on the root context", async () => {
+  const ctx = new Context();
+  const probe =
+    "data:text/javascript," +
+    encodeURIComponent("export default function probe() { globalThis.__lazydshProbe = true }");
+  await activateDeferredPlugins(ctx, [{ id: "probe", name: probe }]);
+  assert.equal((globalThis as { __lazydshProbe?: boolean }).__lazydshProbe, true);
 });

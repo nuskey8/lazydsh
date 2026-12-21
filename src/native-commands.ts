@@ -1,8 +1,7 @@
 import type { Context } from "@deepseek-ai/cordis";
-import type {} from "@deepseek-ai/dsh-commands";
+import { CommandDefinitionId } from "@deepseek-ai/dsh-commands";
 import type {} from "@deepseek-ai/dsh-working-directory";
 import { ReasoningEffortId } from "@deepseek-ai/dsh-llm";
-import { CommandDefinitionId } from "@deepseek-ai/dsh-commands/brand";
 import {
   flushLiveSessionLog,
   readSessionLogText,
