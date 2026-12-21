@@ -431,7 +431,7 @@ test("sessions, jobs and file references", async () => {
     assert.match(await runtime.job(job),/output line/);
     assert.match(await runtime.job(job),/output line/); // Observer reads do not consume the model cursor.
     await assert.rejects(runtime.job("missing",true),/not found/);
-    const foreign=await ctx.agents.create({agentOptions:route});
+    const foreign=await ctx.agents.create({sessionId:"session-foreign",agentOptions:route});
     const other=Promise.withResolvers();
     const foreignJob=ctx.jobs.start({kind:"bash",owner:foreign.agent.session.id,label:"Foreign job",run(){return {done:other.promise,cancel(){other.resolve({status:"killed"});}};}});
     assert.ok(!(await runtime.jobs()).some(item=>item.id===foreignJob));

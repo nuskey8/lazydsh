@@ -263,16 +263,20 @@ export class Runtime {
     const query = this.ctx.get("sessionQuery");
     if (!query) throw new Error("Session history is unavailable.");
     const workspace = this.ctx.get("workspaceRegistry");
-    const cache = this.ctx.get("sessionProjectionCache");
+    const projections = this.ctx.get("sessionProjections");
     const records = (await query.listSessions()).filter(
       (record) => record.persisted && record.header.origin !== "subagent",
     );
     const titles = new Map<string, string>();
     const missing: SessionId[] = [];
     for (const record of records) {
-      const cached =
-        cache?.cachedSnapshot(record.header, ["title"]) ??
-        cache?.cachedPredecessorTitle(record.header);
+      // The zero-I/O read: a stored checkpoint may lag the log (e.g. right
+      // after a rename) but never lead it. Accepting a lower format version
+      // also serves a checkpoint written before a format bump, which the
+      // header alone cannot claim.
+      const cached = projections?.getProjectionsFromCache(record.header, ["title"], {
+        acceptLowerFormatVersion: true,
+      });
       const title = cached?.values.title;
       // The projection's init state is `null`: a checkpoint written before the
       // first `session/title` event has a usable row but no title to show, so
@@ -305,8 +309,11 @@ export class Runtime {
     if (!query) return undefined;
     const snapshot = await query.readSession(SessionId(id));
     let directory = snapshot.session.cwd;
+    // Only Host moves count: the deprecated `working-directory/change` is
+    // ignored by resume too, so showing it here would name a directory the
+    // resumed Session does not use.
     for (const event of snapshot.events)
-      if (event.type === "working-directory/change") directory = event.data.cwd;
+      if (event.type === "workspace-root/change") directory = event.data.cwd;
     return directory;
   }
   async renameSession(id: string, title: string) {
