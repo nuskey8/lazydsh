@@ -11,5 +11,8 @@ updates:
       interval: "daily"
     groups:
       deepseek-harness:
+        # cordis is a peer of every @deepseek-ai/dsh-* package and its API
+        # moves with them, so it must never be bumped on its own.
         patterns:
           - "@deepseek-ai/dsh-*"
+          - "@deepseek-ai/cordis*"
