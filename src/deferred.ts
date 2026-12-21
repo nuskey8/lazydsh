@@ -187,6 +187,27 @@ export function selectAllDeferredPlugins(
   return selected;
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * Merge plain objects key by key so a row config overrides only the keys it
+ * names. A patched sibling survives, which is what keeps the catalog provider
+ * table registered when a user patch configures a subset of providers.
+ * Arrays and scalars replace wholesale: a list is one value, not a key set.
+ */
+function mergeConfig(base: unknown, override: Record<string, unknown>): Record<string, unknown> {
+  if (!isPlainObject(base)) return { ...override };
+  const merged: Record<string, unknown> = { ...base };
+  for (const [key, value] of Object.entries(override)) {
+    const current = merged[key];
+    merged[key] =
+      isPlainObject(current) && isPlainObject(value) ? mergeConfig(current, value) : value;
+  }
+  return merged;
+}
+
 /** Apply config patches (for example the pi-ai provider table) to deferred rows. */
 export function applyDeferredPatches(
   rows: readonly DeferredPlugin[],
@@ -197,13 +218,7 @@ export function applyDeferredPatches(
   return rows.map((row) => {
     const patch = byId.get(row.id);
     if (patch?.config === undefined) return row;
-    const config =
-      row.config !== null && typeof row.config === "object" && !Array.isArray(row.config)
-        ? {
-            ...(patch.config as Record<string, unknown>),
-            ...(row.config as Record<string, unknown>),
-          }
-        : patch.config;
+    const config = isPlainObject(row.config) ? mergeConfig(patch.config, row.config) : patch.config;
     return { ...row, config };
   });
 }

@@ -1,5 +1,6 @@
 import { test } from "vite-plus/test";
 import assert from "node:assert/strict";
+import { providerPatch, providers } from "../src/catalog.ts";
 import { Context } from "@deepseek-ai/cordis";
 import {
   activateDeferredPlugins,
@@ -80,6 +81,83 @@ test("deferred config patches leave user-provided values in control", () => {
       name: "other",
       config: { provided: true, nested: { keep: 1 }, added: 2 },
     },
+  ]);
+});
+
+test("deferred config patches deep-merge nested objects while user values win", () => {
+  // The catalog registers every provider so a saved route can open; a profile
+  // patch that configures a subset must not drop the rest of that table.
+  const rows = [
+    {
+      id: "llm-pi-ai",
+      name: "@deepseek-ai/dsh-llm-pi-ai",
+      config: {
+        providers: {
+          nvidia: { apiKeyEnv: "NVIDIA_API_KEY" },
+          openrouter: { apiKeyEnv: "OPENROUTER_API_KEY" },
+        },
+        retries: 3,
+      },
+    },
+  ];
+  const patched = applyDeferredPatches(rows, [
+    {
+      id: "llm-pi-ai",
+      config: {
+        providers: {
+          "opencode-go": {},
+          openrouter: { apiKeyEnv: "DEFAULT_ENV" },
+        },
+        retries: 1,
+      },
+    },
+  ]);
+  assert.deepEqual(patched, [
+    {
+      id: "llm-pi-ai",
+      name: "@deepseek-ai/dsh-llm-pi-ai",
+      config: {
+        providers: {
+          "opencode-go": {},
+          nvidia: { apiKeyEnv: "NVIDIA_API_KEY" },
+          openrouter: { apiKeyEnv: "OPENROUTER_API_KEY" },
+        },
+        retries: 3,
+      },
+    },
+  ]);
+});
+
+test("a profile patch configuring a provider subset keeps the catalog adapters", () => {
+  // Regression for #74: the saved route may name any catalog provider, so a
+  // patch that only configures a few of them must not unregister the rest.
+  const rows = [
+    {
+      id: "llm-pi-ai",
+      name: "@deepseek-ai/dsh-llm-pi-ai",
+      config: {
+        providers: {
+          nvidia: { apiKeyEnv: "NVIDIA_API_KEY" },
+          openrouter: { apiKeyEnv: "OPENROUTER_API_KEY" },
+        },
+      },
+    },
+  ];
+  const [patched] = applyDeferredPatches(rows, providerPatch());
+  const configured = (patched.config as { providers: Record<string, unknown> }).providers;
+  for (const provider of providers.filter((id) => id !== "deepseek-official"))
+    assert.ok(provider in configured, `catalog provider ${provider} lost its adapter`);
+  assert.deepEqual(configured.nvidia, { apiKeyEnv: "NVIDIA_API_KEY" });
+  assert.deepEqual(configured.openrouter, { apiKeyEnv: "OPENROUTER_API_KEY" });
+});
+
+test("deferred config patches replace arrays instead of merging them", () => {
+  const rows = [{ id: "tool", name: "tool", config: { models: ["a", "b"], nested: { keep: 1 } } }];
+  const patched = applyDeferredPatches(rows, [
+    { id: "tool", config: { models: ["c"], nested: { drop: 2 } } },
+  ]);
+  assert.deepEqual(patched, [
+    { id: "tool", name: "tool", config: { models: ["a", "b"], nested: { keep: 1, drop: 2 } } },
   ]);
 });
 
